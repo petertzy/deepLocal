@@ -19,8 +19,8 @@ Desktop installers are currently published in separate releases by platform:
 | Platform | Version | Download |
 | --- | --- | --- |
 | Windows x64 | v0.1.19 | [Windows installer (.exe)](https://github.com/petertzy/deepLocal/releases/download/v0.1.19/deepLocal_0.1.19_x64-setup.exe) |
-| Linux x64 (Debian/Ubuntu) |v0.1.16 | [DEB package (.deb)](https://github.com/petertzy/deepLocal/releases/download/v0.1.16/deepLocal_0.1.16_amd64.deb) |
-| Linux x64 (portable) |v0.1.16 | [AppImage](https://github.com/petertzy/deepLocal/releases/download/v0.1.16/deepLocal_0.1.16_amd64.AppImage) |
+| Linux x64 (Debian/Ubuntu) |v0.1.20 | [DEB package (.deb)](https://github.com/petertzy/deepLocal/releases/download/v0.1.20/deepLocal_0.1.20_amd64.deb) |
+| Linux x64 (portable) |v0.1.20 | [AppImage](https://github.com/petertzy/deepLocal/releases/download/v0.1.20/deepLocal_0.1.20_amd64.AppImage) |
 | macOS |v0.1.18 | [macOS release](https://github.com/petertzy/deepLocal/releases/download/v0.1.18/deepLocal-macos.dmg) |
 
 ## Features
