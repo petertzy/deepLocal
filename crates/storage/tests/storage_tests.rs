@@ -1,6 +1,7 @@
 use chrono::Utc;
 use deeplocal_core::{
-    ChatRole, DocumentChunk, DownloadJob, LocalDocument, ModelDescriptor, PromptPreset,
+    ApiScope, ChatRole, DocumentChunk, DownloadJob, LocalDocument, ModelDescriptor, PromptPreset,
+    StoredApiToken, TokenStore,
 };
 use deeplocal_storage::Storage;
 use uuid::Uuid;
@@ -216,6 +217,38 @@ fn replaces_documents_and_persists_local_embeddings() {
             .expect("list removed documents")
             .is_empty()
     );
+}
+
+#[test]
+fn api_tokens_persist_as_hashes_and_survive_reload() {
+    let storage = Storage::open_memory().expect("open storage");
+    let mut store = TokenStore::new();
+    let (token, secret) = store
+        .create("runtime-token", &[ApiScope::Inference], None)
+        .expect("create token");
+
+    storage.upsert_api_token(&token).expect("persist token");
+    let loaded = storage.list_api_tokens().expect("list tokens");
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].id, token.id);
+    assert_eq!(loaded[0].token_hash, token.token_hash);
+    assert_ne!(loaded[0].token_hash, secret);
+    assert_eq!(loaded[0].scopes, vec![ApiScope::Inference]);
+
+    let mut restored = TokenStore::new();
+    restored.add_stored(loaded[0].clone());
+    assert!(restored.authenticate(&secret).is_some());
+
+    let mut revoked = loaded[0].clone();
+    revoked.revoked = true;
+    storage
+        .upsert_api_token(&revoked)
+        .expect("persist revocation");
+    let mut restored = TokenStore::new();
+    for token in storage.list_api_tokens().expect("list revoked") {
+        restored.add_stored(token);
+    }
+    assert!(restored.authenticate(&secret).is_none());
 }
 
 #[test]

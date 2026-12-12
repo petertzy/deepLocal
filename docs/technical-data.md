@@ -295,10 +295,108 @@ port = 14567
 enable_cors = true
 ```
 
-Binding to `0.0.0.0` exposes the API to other devices that can reach your
-machine. Those clients may send prompts to loaded models and read local model
-responses. Only enable it on trusted networks, and prefer `127.0.0.1` for normal
-desktop use. deepLocal prints a warning when public binding is enabled.
+Binding beyond loopback (for example `0.0.0.0` or a LAN address) requires API
+tokens: with no tokens configured, `serve` refuses to start on a non-loopback
+host instead of exposing an open API. The only exception is the explicit
+opt-in `auth.allow_unauthenticated_remote = true`, which prints a strong
+warning and leaves the API open to the network. deepLocal also prints a
+warning whenever a non-loopback bind is active. Only enable network exposure
+on trusted networks, and prefer `127.0.0.1` for normal desktop use. See
+[API Tokens and Scopes](#api-tokens-and-scopes) below.
+
+## API Tokens and Scopes
+
+On loopback with no tokens configured, nothing changes: local apps and the
+desktop UI call the API without credentials, exactly as before. Configure at
+least one token, or set `auth.require_auth = true`, and every route except
+`GET /health` requires a token sent as `Authorization: Bearer <secret>` (the
+`x-api-key` header is also accepted). Each client can have its own named
+token, revoked independently of the others.
+
+Create a token:
+
+```bash
+cargo run -p deeplocal -- token create --name laptop-app --scope inference
+```
+
+This prints the secret once. Store it with the client, and put only the
+printed hash (or an environment variable name) in your config file:
+
+```toml
+[[auth.tokens]]
+name = "laptop-app"
+scopes = ["inference"]
+secret_hash = "<sha256 hex printed by token create>"
+# or: secret_env = "DEEPLOCAL_TOKEN_LAPTOP_APP"
+```
+
+Only SHA-256 hashes of token secrets are stored, in the config-backed token
+list or in the local SQLite database. Plaintext secrets are never written to
+disk by deepLocal and never logged. Tokens created at runtime through the
+admin API are persisted (as hashes) and survive restarts; revoking a
+config-defined token through the API lasts until the next restart, when the
+config file is loaded again.
+
+Scopes limit what a token can do. `admin` implies both other scopes.
+
+| Scope | Endpoints |
+| --- | --- |
+| `inference` | `GET /v1/models`, `POST /v1/chat/completions` |
+| `models` | `/runtime/*` model management, downloads, documents, chat state |
+| `admin` | `/runtime/security/*` token management, model directory/filesystem actions, global search-filter and download-history changes |
+
+Admin clients manage tokens:
+
+```text
+GET  /runtime/security/status          active connections, tokens, recent auth failures, limits
+GET  /runtime/security/tokens          list tokens (no secrets, no hashes)
+POST /runtime/security/tokens          create {name, scopes, expires_at?}; secret returned once
+POST /runtime/security/tokens/revoke   revoke {id}; other tokens unaffected
+```
+
+The status endpoint shows the active connection count and the most recent
+authentication failures (reason, token name when identified, and remote
+address). It never includes token secrets or hashes.
+
+Failures use one consistent JSON envelope so clients can handle them
+uniformly:
+
+```json
+{ "error": { "message": "Invalid or missing API token.", "type": "authentication_error", "code": "unauthorized" } }
+```
+
+Missing, invalid, revoked, and expired tokens all return `401`
+`unauthorized` with the same message, so responses do not reveal which case
+occurred. A valid token without the required scope returns `403`
+`insufficient_scope`. Rate-limited requests return `429` `rate_limited` with
+a `Retry-After` header.
+
+Request limits are configurable under `[server]`:
+
+```toml
+max_requests_per_minute = 600
+max_concurrent_requests = 32
+max_request_body_bytes = 0
+```
+
+`0` disables a limit (request body size then keeps the framework default of
+2 MiB). Rate limiting is per remote address and resets on restart.
+
+Security limitations to know before exposing the API:
+
+- Traffic is plain HTTP with no TLS. Anyone who can observe the network path
+  can read prompts, responses, and bearer tokens. Use only on trusted LANs or
+  behind a TLS-terminating proxy, and rotate tokens you suspect were seen.
+- A bearer token is a full credential for its scopes: anyone holding it can
+  impersonate that client until it is revoked or expires.
+- With authentication disabled on loopback, any local process can call the
+  API. That is the documented local trust model, not a boundary against
+  other software on the same machine.
+- The desktop UI does not send API tokens. It assumes the trusted loopback
+  setup; when authentication is enabled for LAN clients, use API clients
+  (curl, SDKs) from other machines and keep the UI on the host itself.
+- Revocation is immediate in the running server. Tokens defined in the
+  config file return on restart unless removed from the file.
 
 ## Local API
 

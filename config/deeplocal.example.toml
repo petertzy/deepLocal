@@ -2,6 +2,29 @@
 host = "127.0.0.1"
 port = 14567
 enable_cors = true
+# Request limits per remote client. 0 disables a limit.
+max_requests_per_minute = 600
+max_concurrent_requests = 32
+max_request_body_bytes = 0
+
+[auth]
+# Authentication is required automatically when any token is configured
+# or when the server binds beyond loopback. Set require_auth = true to
+# force it on loopback too.
+require_auth = false
+# Deliberate opt-in to unauthenticated non-loopback binding. Leave false:
+# without tokens, serve refuses to bind beyond loopback.
+allow_unauthenticated_remote = false
+
+# Generate a token secret and its SHA-256 hash with:
+#   cargo run -p deeplocal -- token create --name laptop-app --scope inference
+# Only the hash belongs in this file. Alternatively set secret_env to the
+# name of an environment variable holding the secret.
+#
+# [[auth.tokens]]
+# name = "laptop-app"
+# scopes = ["inference"]
+# secret_hash = "<sha256 hex from `deeplocal token create`>"
 
 [models]
 directory = "./models"

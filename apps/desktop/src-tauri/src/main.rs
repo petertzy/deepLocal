@@ -186,7 +186,11 @@ async fn start_api_inner(
         config.search_filters,
         config.models.directory.clone(),
     );
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 

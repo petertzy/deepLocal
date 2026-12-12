@@ -1,6 +1,10 @@
+pub mod security;
+
+pub use security::{AuthService, SecurityConfig};
+
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{
         IntoResponse,
@@ -42,6 +46,7 @@ pub struct ApiState {
     pub models_directory: PathBuf,
     pub search_filters: Arc<RwLock<SearchFiltersConfig>>,
     pub huggingface_size_cache: Arc<RwLock<HashMap<String, HashMap<String, u64>>>>,
+    pub auth: Arc<AuthService>,
 }
 
 pub fn router(runtime: RuntimeManager) -> Router {
@@ -81,6 +86,26 @@ pub fn router_with_models_directory(
     )
 }
 
+/// Router with explicit security settings (scoped tokens, limits).
+/// Storage is opened at the default location.
+pub fn router_with_security_options(
+    runtime: RuntimeManager,
+    enable_cors: bool,
+    initial_search_filters: SearchFiltersConfig,
+    models_root: PathBuf,
+    security: SecurityConfig,
+) -> Router {
+    let storage = open_default_storage();
+    router_with_storage_and_security(
+        runtime,
+        enable_cors,
+        initial_search_filters,
+        models_root,
+        storage,
+        security,
+    )
+}
+
 fn router_with_storage(
     runtime: RuntimeManager,
     enable_cors: bool,
@@ -88,6 +113,27 @@ fn router_with_storage(
     models_root: PathBuf,
     storage: Storage,
 ) -> Router {
+    router_with_storage_and_security(
+        runtime,
+        enable_cors,
+        initial_search_filters,
+        models_root,
+        storage,
+        SecurityConfig::disabled(),
+    )
+}
+
+fn router_with_storage_and_security(
+    runtime: RuntimeManager,
+    enable_cors: bool,
+    initial_search_filters: SearchFiltersConfig,
+    models_root: PathBuf,
+    storage: Storage,
+    security: SecurityConfig,
+) -> Router {
+    let persisted_tokens = storage.list_api_tokens().unwrap_or_default();
+    let max_request_body_bytes = security.max_request_body_bytes;
+    let auth = AuthService::new(security, persisted_tokens);
     let restored_downloads = restore_download_jobs(&storage);
     let router = Router::new()
         .route("/health", get(health))
@@ -155,6 +201,15 @@ fn router_with_storage(
             post(open_models_directory),
         )
         .route("/runtime/models/reveal", post(reveal_model_path))
+        .route("/runtime/security/status", get(security::security_status))
+        .route(
+            "/runtime/security/tokens",
+            get(security::list_security_tokens).post(security::create_security_token),
+        )
+        .route(
+            "/runtime/security/tokens/revoke",
+            post(security::revoke_security_token),
+        )
         .route("/v1/models", get(openai_models))
         .route("/v1/chat/completions", post(chat_completions))
         .with_state(Arc::new(ApiState {
@@ -164,7 +219,15 @@ fn router_with_storage(
             models_directory: models_root,
             search_filters: Arc::new(RwLock::new(initial_search_filters)),
             huggingface_size_cache: Arc::new(RwLock::new(HashMap::new())),
+            auth: auth.clone(),
         }));
+
+    let router = if max_request_body_bytes > 0 {
+        router.layer(DefaultBodyLimit::max(max_request_body_bytes))
+    } else {
+        router
+    };
+    let router = security::apply_security_layers(router, auth);
 
     if enable_cors {
         router.layer(CorsLayer::permissive())
