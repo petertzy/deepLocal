@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use deeplocal_core::{
-    ChatMessage, ChatRole, ChatSession, DocumentChunk, DownloadJob, GenerationParameters,
-    IndexedDocumentChunk, LocalDocument, ModelDescriptor, PromptPreset,
+    ApiScope, ChatMessage, ChatRole, ChatSession, DocumentChunk, DownloadJob, GenerationParameters,
+    IndexedDocumentChunk, LocalDocument, ModelDescriptor, PromptPreset, StoredApiToken,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
@@ -101,6 +101,16 @@ impl Storage {
             );
             create index if not exists idx_document_chunks_document_id
                 on document_chunks(document_id, chunk_index);
+            create table if not exists api_tokens (
+                id text primary key,
+                name text not null,
+                token_hash text not null,
+                scopes_json text not null,
+                revoked integer not null,
+                created_at text not null,
+                last_used_at text,
+                expires_at text
+            );
             ",
         )?;
         let columns = self
@@ -593,6 +603,76 @@ impl Storage {
         Ok(self
             .conn
             .execute("delete from download_jobs where id = ?1", params![id])?)
+    }
+
+    /// Persist a token record. Only the SHA-256 hash of the secret is ever
+    /// written; the plaintext secret is not accepted by this API.
+    pub fn upsert_api_token(&self, token: &StoredApiToken) -> anyhow::Result<()> {
+        self.conn.execute(
+            "insert into api_tokens (
+                id, name, token_hash, scopes_json, revoked, created_at, last_used_at, expires_at
+             ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             on conflict(id) do update set
+                name = excluded.name,
+                token_hash = excluded.token_hash,
+                scopes_json = excluded.scopes_json,
+                revoked = excluded.revoked,
+                created_at = excluded.created_at,
+                last_used_at = excluded.last_used_at,
+                expires_at = excluded.expires_at",
+            params![
+                token.id.to_string(),
+                token.name,
+                token.token_hash,
+                serde_json::to_string(&token.scopes)?,
+                token.revoked as i64,
+                token.created_at.to_rfc3339(),
+                token.last_used_at.map(|value| value.to_rfc3339()),
+                token.expires_at.map(|value| value.to_rfc3339()),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_api_tokens(&self) -> anyhow::Result<Vec<StoredApiToken>> {
+        let mut statement = self.conn.prepare(
+            "select id, name, token_hash, scopes_json, revoked, created_at, last_used_at, expires_at
+             from api_tokens order by created_at asc",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+            ))
+        })?;
+        let mut tokens = Vec::new();
+        for row in rows {
+            let (id, name, token_hash, scopes_json, revoked, created_at, last_used, expires) = row?;
+            let scopes: Vec<ApiScope> = serde_json::from_str(&scopes_json).unwrap_or_default();
+            tokens.push(StoredApiToken {
+                id: parse_uuid(id)?,
+                name,
+                token_hash,
+                scopes,
+                revoked: revoked != 0,
+                created_at: parse_datetime(created_at)?,
+                last_used_at: match last_used {
+                    Some(value) => Some(parse_datetime(value)?),
+                    None => None,
+                },
+                expires_at: match expires {
+                    Some(value) => Some(parse_datetime(value)?),
+                    None => None,
+                },
+            });
+        }
+        Ok(tokens)
     }
 }
 
